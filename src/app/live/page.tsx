@@ -2282,7 +2282,7 @@ function LivePageClient() {
         artPlayerRef.current = new Artplayer({
           container: artRef.current,
           url: targetUrl,
-          poster: currentChannel.logo,
+          poster: currentChannel.logo?.startsWith('/logos/') ? undefined : currentChannel.logo,
           volume: 0.7,
           isLive: true, // 设置为直播模式
           muted: false,
@@ -3165,7 +3165,7 @@ function LivePageClient() {
                                   }`}
                               >
                                 <div className='flex items-center gap-3'>
-                                  <div className='w-10 h-10 bg-gray-300 dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden'>
+                                  <div className='w-10 h-10 bg-gray-800 dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden p-0.5'>
                                     {channel.logo ? (
                                       <img
                                         src={getLogoUrl(channel.logo, currentSource?.key || '')}
@@ -3247,7 +3247,7 @@ function LivePageClient() {
                                   }`}
                               >
                                 <div className='flex items-center gap-3'>
-                                  <div className='w-10 h-10 bg-gray-300 dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden'>
+                                  <div className='w-10 h-10 bg-gray-800 dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden p-0.5'>
                                     {item.logo ? (
                                       <img
                                         src={getLogoUrl(item.logo, currentSource?.key || '')}

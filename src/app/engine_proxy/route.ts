@@ -22,6 +22,8 @@ export async function GET(request: Request) {
           : {}),
       },
       cache: 'no-store',
+      // 切台/关页面时浏览器断开，同步中止上游请求，释放 ysp 设备槽位
+      signal: request.signal,
     });
     const headers = new Headers();
     const contentType = upstream.headers.get('content-type');
@@ -32,6 +34,9 @@ export async function GET(request: Request) {
     headers.set('Access-Control-Allow-Origin', '*');
     return new Response(upstream.body, { status: upstream.status, headers });
   } catch (error) {
+    if ((error as Error)?.name === 'AbortError') {
+      return new Response(null, { status: 499 });
+    }
     console.error('engine_proxy 转发失败:', error);
     return new Response('ysp-live unreachable', { status: 502 });
   }
