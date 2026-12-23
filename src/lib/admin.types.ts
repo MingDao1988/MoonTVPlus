@@ -56,6 +56,8 @@ export interface AdminConfig {
     BangumiProxy?: string;
     AnimeScheduleDataSource?: AnimeScheduleDataSourceSetting;
     LiveChartProxy?: string;
+    // 直播台标本地基址（如 /logos），配置后 tvg-logo 重映射到本地，见 lib/live-logo.ts
+    LiveLogoBaseUrl?: string;
     BannerDataSource?: string; // 轮播图数据源：TMDB、TX 或 Douban
     RecommendationDataSource?: string; // 更多推荐数据源：Douban、TMDB、Mixed
     // 本地设置云同步模式：off=关闭，manual=手动（面板右上角备份/恢复按钮），auto=自动（进入网站静默拉取、面板打开静默同步）

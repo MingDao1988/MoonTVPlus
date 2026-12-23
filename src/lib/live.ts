@@ -3,6 +3,7 @@
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { fetchLive } from '@/lib/live-http';
+import { getLiveLogoBaseUrl, remapLiveLogo } from '@/lib/live-logo';
 import { parseLivePlaylist, parseTVBoxLiveGroups } from '@/lib/live-playlist';
 import {
   fetchLiveSource,
@@ -81,6 +82,7 @@ export async function getCachedLiveChannels(
     liveInfo.ua,
     liveInfo.epg,
     liveInfo.tvbox,
+    getLiveLogoBaseUrl((await getConfig()).SiteConfig?.LiveLogoBaseUrl),
   ]);
   if (!cachedLiveChannels[key] || cachedLiveRevisions[key] !== revision) {
     const refreshKey = `${key}:${revision}`;
@@ -144,6 +146,15 @@ export async function refreshLiveChannels(
         channel.logo = buildLocalTVBoxLiveUrl(liveInfo.key, channel.logo);
     }
   }
+  // 台标重映射：配置了本地基址时把失效域名台标换到本地（见 lib/live-logo.ts）
+  const logoBaseUrl = getLiveLogoBaseUrl(
+    (await getConfig()).SiteConfig?.LiveLogoBaseUrl
+  );
+  if (logoBaseUrl) {
+    for (const channel of result.channels) {
+      channel.logo = remapLiveLogo(channel.logo, channel.name, logoBaseUrl);
+    }
+  }
   const epgUrl = liveInfo.epg || result.tvgUrl;
   const tvgIds = result.channels
     .map((channel) => channel.tvgId)
@@ -160,6 +171,7 @@ export async function refreshLiveChannels(
     liveInfo.ua,
     liveInfo.epg,
     liveInfo.tvbox,
+    logoBaseUrl,
   ]);
   return result.channels.length;
 }

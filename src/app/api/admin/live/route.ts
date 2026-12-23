@@ -11,6 +11,26 @@ import { syncTVBoxLiveSources } from '@/lib/tvbox-live.server';
 
 export const runtime = 'nodejs';
 
+/** 保存前校验直播源地址，返回警告列表（不阻断保存的提示）。 */
+function liveUrlWarnings(rawUrl: string): string[] {
+  const warnings: string[] = [];
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return ['直播源地址不是合法 URL'];
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    warnings.push('直播源地址协议应为 http/https');
+  }
+  if (['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname)) {
+    warnings.push(
+      '直播源地址是 127.0.0.1/localhost：只有服务器本机能访问，手机/电视等其他设备打开会失败，建议改成局域网 IP（如 192.168.x.x）'
+    );
+  }
+  return warnings;
+}
+
 export async function POST(request: NextRequest) {
   try {
     // 权限检查 - 使用v2用户系统
@@ -26,6 +46,7 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const { action, key, name, url, ua, epg, proxyMode } = body;
+    let warnings: string[] = [];
 
     if (!config) {
       return NextResponse.json({ error: '配置不存在' }, { status: 404 });
@@ -67,12 +88,24 @@ export async function POST(request: NextRequest) {
           disabled: false,
         };
 
+        warnings = liveUrlWarnings(liveInfo.url);
         try {
           const nums = await refreshLiveChannels(liveInfo);
+          if (!nums) {
+            return NextResponse.json(
+              { error: '直播源校验失败：拉取成功但没有解析到频道，未保存', warnings },
+              { status: 400 }
+            );
+          }
           liveInfo.channelNumber = nums;
         } catch (error) {
-          console.error('刷新直播源失败:', error);
-          liveInfo.channelNumber = 0;
+          return NextResponse.json(
+            {
+              error: `直播源校验失败：${error instanceof Error ? error.message : '拉取失败'}，未保存`,
+              warnings,
+            },
+            { status: 400 }
+          );
         }
 
         // 添加新的直播源
@@ -132,19 +165,34 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        warnings = liveUrlWarnings(url as string);
+        const previous = { ...editSource };
         // 更新字段（除了 key 和 from）
         editSource.name = name as string;
         editSource.url = url as string;
         editSource.ua = ua || '';
         editSource.epg = epg || '';
 
-        // 刷新频道数
+        // 保存前实拉校验：失败或 0 频道则不保存、恢复原配置
         try {
           const nums = await refreshLiveChannels(editSource);
+          if (!nums) {
+            Object.assign(editSource, previous);
+            return NextResponse.json(
+              { error: '直播源校验失败：拉取成功但没有解析到频道，未保存', warnings },
+              { status: 400 }
+            );
+          }
           editSource.channelNumber = nums;
         } catch (error) {
-          console.error('刷新直播源失败:', error);
-          editSource.channelNumber = 0;
+          Object.assign(editSource, previous);
+          return NextResponse.json(
+            {
+              error: `直播源校验失败：${error instanceof Error ? error.message : '拉取失败'}，未保存`,
+              warnings,
+            },
+            { status: 400 }
+          );
         }
         break;
 
@@ -202,7 +250,7 @@ export async function POST(request: NextRequest) {
     // 保存配置
     await db.saveAdminConfig(config);
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, warnings });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : '操作失败' },

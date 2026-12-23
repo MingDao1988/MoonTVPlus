@@ -178,9 +178,14 @@ function LivePageClient() {
   const [videoUrl, setVideoUrl] = useState('');
   const [isVideoLoading, setIsVideoLoading] = useState(false);
   const [unsupportedType, setUnsupportedType] = useState<string | null>(null);
+  // 播放期错误提示（横幅，不整页报错）
+  const [playError, setPlayError] = useState<string | null>(null);
 
   // 切换直播源状态
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
+  // 切台防抖：快速连点只执行最后一次，旧请求作废
+  const channelSwitchSeqRef = useRef(0);
+  const channelSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 分组相关
   const [groupedChannels, setGroupedChannels] = useState<{ [key: string]: LiveChannel[] }>({});
@@ -400,6 +405,7 @@ function LivePageClient() {
   // 获取 logo URL（始终使用代理）
   const getLogoUrl = (logoUrl: string, sourceKey: string) => {
     if (!logoUrl) return '';
+    if (logoUrl.startsWith('/')) return logoUrl; // 本地台标（/logos/...）直达不走代理
     if (logoUrl.startsWith(`${TVBOX_LIVE_RELAY_PATH}?`)) return logoUrl;
     return `/api/proxy/logo?url=${encodeURIComponent(logoUrl)}&source=${sourceKey}`;
   };
@@ -696,8 +702,17 @@ function LivePageClient() {
     }
   };
 
-  // 切换频道
-  const handleChannelChange = async (channel: LiveChannel) => {
+  // 切换频道（防抖入口：250ms 内连点只切最后一个，避免旧频道请求堆积/频控）
+  const handleChannelChange = (channel: LiveChannel) => {
+    const seq = ++channelSwitchSeqRef.current;
+    if (channelSwitchTimerRef.current) clearTimeout(channelSwitchTimerRef.current);
+    channelSwitchTimerRef.current = setTimeout(() => {
+      if (seq !== channelSwitchSeqRef.current) return;
+      void applyChannelChange(channel);
+    }, 250);
+  };
+
+  const applyChannelChange = async (channel: LiveChannel) => {
     // 如果正在切换直播源，则禁用频道切换
     if (isSwitchingSource) return;
 
@@ -706,6 +721,7 @@ function LivePageClient() {
 
     // 重置不支持的类型状态
     setUnsupportedType(null);
+    setPlayError(null);
 
     setCurrentChannel(channel);
     setVideoUrl(channel.url);
@@ -2059,22 +2075,68 @@ function LivePageClient() {
     hls.attachMedia(video);
     video.hls = hls;
 
+    // HLS 错误分类提示 + 重试上限退避（避免无限 startLoad 打爆上游频控）
+    let networkRetry = 0;
+    let mediaRetry = 0;
+    const MAX_RETRY = 3;
     hls.on(Hls.Events.ERROR, function (event: any, data: any) {
       console.error('HLS Error:', event, data);
+      if (!data.fatal) return;
 
-      if (data.fatal) {
-        switch (data.type) {
-          case Hls.ErrorTypes.NETWORK_ERROR:
-            hls.startLoad();
-            break;
-          case Hls.ErrorTypes.MEDIA_ERROR:
-            // hls.recoverMediaError();
-            break;
-          default:
-            hls.destroy();
-            break;
+      const status = data.response?.code;
+      const detail = String(data.details || '');
+      const isManifest = detail.includes('manifest');
+      const mixedContent =
+        typeof window !== 'undefined' &&
+        window.location.protocol === 'https:' &&
+        url.startsWith('http://');
+
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        if (networkRetry < MAX_RETRY) {
+          networkRetry += 1;
+          const delay = 1000 * 2 ** (networkRetry - 1); // 1s/2s/4s
+          setPlayError(
+            `${isManifest ? '直播清单拉取失败' : '直播分片拉取失败'}${
+              status ? `（HTTP ${status}）` : ''
+            }，${delay / 1000} 秒后重试（${networkRetry}/${MAX_RETRY}）`
+          );
+          setTimeout(() => {
+            if (video.hls === hls) hls.startLoad();
+          }, delay);
+        } else {
+          setPlayError(
+            mixedContent
+              ? '当前是 https 页面但直播流是 http 地址，浏览器拦截了混合内容，请用 http 入口或给直播源配 https'
+              : status === 403 || status === 404
+                ? `直播流被上游拒绝或不存在（HTTP ${status}），换个频道或稍后再试`
+                : '直播流多次拉取失败，上游可能频控/冷却中，稍后再试（频繁切台会延长冷却）'
+          );
+          setIsVideoLoading(false);
+          hls.destroy();
+          if (video.hls === hls) video.hls = null;
         }
+      } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        if (mediaRetry < MAX_RETRY) {
+          mediaRetry += 1;
+          setPlayError(`直播解码异常，正在恢复（${mediaRetry}/${MAX_RETRY}）`);
+          hls.recoverMediaError();
+        } else {
+          setPlayError('直播解码多次失败，换个频道试试');
+          setIsVideoLoading(false);
+          hls.destroy();
+          if (video.hls === hls) video.hls = null;
+        }
+      } else {
+        setPlayError('直播播放失败，换个频道或稍后再试');
+        setIsVideoLoading(false);
+        hls.destroy();
+        if (video.hls === hls) video.hls = null;
       }
+    });
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      networkRetry = 0;
+      mediaRetry = 0;
+      setPlayError(null);
     });
   }
 
@@ -2142,9 +2204,16 @@ function LivePageClient() {
         // 全量代理或仅代理m3u8：通过服务器预检查
         try {
           const precheckUrl = `/api/live/precheck?url=${encodeURIComponent(videoUrl)}&moontv-source=${currentSourceRef.current?.key || ''}`;
-          const precheckResponse = await fetch(precheckUrl);
+          const precheckResponse = await fetch(precheckUrl, {
+            signal: AbortSignal.timeout(10000),
+          });
           if (!precheckResponse.ok) {
             console.error('预检查失败:', precheckResponse.statusText);
+            setPlayError(
+              precheckResponse.status === 403 || precheckResponse.status === 404
+                ? `直播流被上游拒绝或不存在（HTTP ${precheckResponse.status}），换个频道或稍后再试`
+                : `直播流预检查失败（HTTP ${precheckResponse.status}），上游可能频控/冷却中，稍后再试`
+            );
             setIsVideoLoading(false);
             return;
           }
@@ -2158,6 +2227,11 @@ function LivePageClient() {
           }
         } catch (err) {
           console.error('预检查异常:', err);
+          setPlayError(
+            err instanceof Error && err.name === 'TimeoutError'
+              ? '直播流连接超时，上游可能频控/冷却中，稍后再试（频繁切台会延长冷却）'
+              : '直播流连接失败，检查网络或直播源地址后重试'
+          );
           setIsVideoLoading(false);
           return;
         }
@@ -2726,6 +2800,12 @@ function LivePageClient() {
                   </div>
                 )}
               </div>
+
+              {playError && (
+                <div className='mt-3 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300'>
+                  {playError}
+                </div>
+              )}
 
               {/* 外部播放器按钮 - 观影室同步状态下隐藏 */}
               {videoUrl && !liveSync.isInRoom && (

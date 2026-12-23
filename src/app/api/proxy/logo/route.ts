@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { liveLogoPlaceholderResponse } from '@/lib/live-logo';
 
 export const runtime = 'nodejs';
 
@@ -13,6 +14,10 @@ export async function GET(request: Request) {
 
   if (!imageUrl) {
     return NextResponse.json({ error: 'Missing image URL' }, { status: 400 });
+  }
+
+  if (imageUrl.startsWith('/')) {
+    return NextResponse.redirect(new URL(imageUrl, request.url));
   }
 
   const config = await getConfig();
@@ -30,20 +35,15 @@ export async function GET(request: Request) {
       },
     });
 
-    if (!imageResponse.ok) {
-      return NextResponse.json(
-        { error: imageResponse.statusText },
-        { status: imageResponse.status }
-      );
-    }
-
     const contentType = imageResponse.headers.get('content-type');
 
-    if (!imageResponse.body) {
-      return NextResponse.json(
-        { error: 'Image response has no body' },
-        { status: 500 }
-      );
+    // 失败/非图片一律返回占位图且不缓存，避免破图被长缓存（补台标后刷新即生效）
+    if (
+      !imageResponse.ok ||
+      !imageResponse.body ||
+      (contentType && !contentType.startsWith('image/'))
+    ) {
+      return liveLogoPlaceholderResponse();
     }
 
     // 创建响应头
@@ -61,9 +61,6 @@ export async function GET(request: Request) {
       headers,
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: 'Error fetching image' },
-      { status: 500 }
-    );
+    return liveLogoPlaceholderResponse();
   }
 }

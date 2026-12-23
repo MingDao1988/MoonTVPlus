@@ -9079,6 +9079,15 @@ const CategoryConfig = ({
         throw new Error(data.error || `操作失败: ${resp.status}`);
       }
 
+      const data = await resp.json().catch(() => ({}));
+      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+        showAlert({
+          type: 'warning',
+          title: '直播源已保存，但有警告',
+          message: data.warnings.join('\n'),
+        });
+      }
+
       // 成功后刷新配置
       await refreshConfig();
     } catch (err) {
@@ -17961,6 +17970,7 @@ const LiveSourceConfig = ({
   const [orderChanged, setOrderChanged] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshIntervalHours, setRefreshIntervalHours] = useState(12);
+  const [liveLogoBaseUrl, setLiveLogoBaseUrl] = useState('');
   const [newLiveSource, setNewLiveSource] = useState<LiveDataSource>({
     name: '',
     key: '',
@@ -17991,6 +18001,7 @@ const LiveSourceConfig = ({
     if (config?.LiveConfig) {
       setLiveSources(config.LiveConfig);
       setRefreshIntervalHours(config.LiveRefreshIntervalHours || 12);
+      setLiveLogoBaseUrl(config.SiteConfig?.LiveLogoBaseUrl || '');
       // 进入时重置 orderChanged
       setOrderChanged(false);
     }
@@ -18008,6 +18019,15 @@ const LiveSourceConfig = ({
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
         throw new Error(data.error || `操作失败: ${resp.status}`);
+      }
+
+      const data = await resp.json().catch(() => ({}));
+      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+        showAlert({
+          type: 'warning',
+          title: '直播源已保存，但有警告',
+          message: data.warnings.join('\n'),
+        });
       }
 
       // 成功后刷新配置
@@ -18094,6 +18114,10 @@ const LiveSourceConfig = ({
         body: JSON.stringify({
           ...config,
           LiveRefreshIntervalHours: Math.max(1, refreshIntervalHours || 12),
+          SiteConfig: {
+            ...config.SiteConfig,
+            LiveLogoBaseUrl: liveLogoBaseUrl.trim(),
+          },
         }),
       });
 
@@ -18381,6 +18405,18 @@ const LiveSourceConfig = ({
                 className='px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-28 sm:w-40'
               />
             </div>
+            <div className='min-w-0'>
+              <label className='block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 whitespace-nowrap'>
+                台标本地基址（留空不重映射，如 /logos）
+              </label>
+              <input
+                type='text'
+                value={liveLogoBaseUrl}
+                onChange={(e) => setLiveLogoBaseUrl(e.target.value)}
+                placeholder='/logos'
+                className='px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 w-40 sm:w-56'
+              />
+            </div>
             <button
               onClick={handleSaveRefreshInterval}
               disabled={isLoading('saveLiveRefreshInterval')}
@@ -18390,7 +18426,7 @@ const LiveSourceConfig = ({
                   : buttonStyles.success
               }`}
             >
-              {isLoading('saveLiveRefreshInterval') ? '保存中...' : '保存间隔'}
+              {isLoading('saveLiveRefreshInterval') ? '保存中...' : '保存'}
             </button>
           </div>
         </div>
