@@ -2202,7 +2202,7 @@ function LivePageClient() {
           if (flvMod) flvjs = flvMod.default;
         } catch (err) {
           console.error('播放器组件加载失败:', err);
-          setPlayError('播放器组件加载失败（多为升级后旧缓存），按 Ctrl+F5 硬刷新页面再试');
+          setPlayError(`播放器组件加载失败：${err instanceof Error ? err.message : String(err)}（可先 Ctrl+F5 硬刷新）`);
           setIsVideoLoading(false);
           return;
         }
@@ -2294,7 +2294,7 @@ function LivePageClient() {
         artPlayerRef.current = new Artplayer({
           container: artRef.current,
           url: targetUrl,
-          poster: currentChannel.logo?.startsWith('/logos/') ? undefined : currentChannel.logo,
+          poster: currentChannel.logo?.startsWith('/logos/') ? '' : currentChannel.logo || '',
           volume: 0.7,
           isLive: true, // 设置为直播模式
           muted: false,
@@ -2457,7 +2457,7 @@ function LivePageClient() {
 
       } catch (err) {
         console.error('创建播放器失败:', err);
-        setPlayError('播放器初始化失败，按 Ctrl+F5 硬刷新页面再试；仍失败把控制台红色报错发给维护者');
+        setPlayError(`播放器初始化失败：${err instanceof Error ? err.message : String(err)}`);
         setIsVideoLoading(false);
       }
     }
