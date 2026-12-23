@@ -162,7 +162,7 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
     {
       icon: Music,
       label: '音乐视听',
-      href: '/music',
+      href: '/lx-music',
     },
   ]);
 
@@ -205,7 +205,7 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
             {
               icon: Music,
               label: '音乐视听',
-              href: '/music',
+              href: '/lx-music',
             },
           ]
         : []),
