@@ -32,6 +32,7 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { openExternalPlayer } from '@/lib/external-player';
+import { isYspChannelUrl, toSameOriginYspUrl } from '@/lib/ysp-live';
 import { parseCustomTimeFormat } from '@/lib/time';
 import { TVBOX_LIVE_RELAY_PATH } from '@/lib/tvbox-live.shared';
 import { useLiveSync } from '@/hooks/useLiveSync';
@@ -1469,6 +1470,7 @@ function LivePageClient() {
 
   const getClientTestUrl = (rawUrl: string, source?: LiveSource | null) => {
     if (rawUrl.startsWith(`${TVBOX_LIVE_RELAY_PATH}?`)) return rawUrl;
+    if (isYspChannelUrl(rawUrl)) return toSameOriginYspUrl(rawUrl);
     const proxyMode = source?.proxyMode || 'full';
     const lower = rawUrl.toLowerCase();
     const path = lower.split('?')[0];
@@ -1996,6 +1998,13 @@ function LivePageClient() {
         super(config);
         const load = this.load.bind(this);
         this.load = function (context: any, config: any, callbacks: any) {
+          // ysp 分片/清单地址改同源 https，避免混合内容拦截与回环地址
+          const sameOriginUrl = toSameOriginYspUrl(context.url);
+          if (sameOriginUrl !== context.url) {
+            context.url = sameOriginUrl;
+            load(context, config, callbacks);
+            return;
+          }
           // 判断当前直播源的代理模式
           const currentLiveSource = currentSourceRef.current;
           const proxyMode = currentLiveSource?.proxyMode || 'full';
@@ -2198,8 +2207,9 @@ function LivePageClient() {
       let type = 'm3u8';
       const proxyMode = currentSourceRef.current?.proxyMode || 'full';
 
-      // 直连模式：跳过服务器预检查，直接使用 m3u8
-      if (proxyMode === 'direct' && !videoUrl.startsWith(`${TVBOX_LIVE_RELAY_PATH}?`)) {
+      // 直连模式 / ysp 本地源：跳过服务器预检查，直接使用 m3u8
+      const isYsp = isYspChannelUrl(videoUrl);
+      if ((proxyMode === 'direct' || isYsp) && !videoUrl.startsWith(`${TVBOX_LIVE_RELAY_PATH}?`)) {
         type = 'm3u8';
       } else {
         // 全量代理或仅代理m3u8：通过服务器预检查
@@ -2253,7 +2263,10 @@ function LivePageClient() {
       // 根据代理模式决定 URL
       let targetUrl = videoUrl;
       if (type === 'm3u8') {
-        if (proxyMode === 'direct' || videoUrl.startsWith(`${TVBOX_LIVE_RELAY_PATH}?`)) {
+        if (isYsp) {
+          // ysp 本地源：同源直连（Caddy 转 ysp），不走 Moon 代理/precheck
+          targetUrl = toSameOriginYspUrl(videoUrl);
+        } else if (proxyMode === 'direct' || videoUrl.startsWith(`${TVBOX_LIVE_RELAY_PATH}?`)) {
           // 直连模式：直接使用原始 URL
           targetUrl = videoUrl;
         } else {
@@ -2873,7 +2886,7 @@ function LivePageClient() {
                         onClick={(e) => {
                           e.preventDefault();
                           // 直接使用原始 URL,不使用代理
-                          openExternalPlayer('vlc', videoUrl, currentChannel?.name || '直播');
+                          openExternalPlayer('vlc', toSameOriginYspUrl(videoUrl), currentChannel?.name || '直播');
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
                         title='VLC'
@@ -2913,7 +2926,7 @@ function LivePageClient() {
                         onClick={(e) => {
                           e.preventDefault();
                           // 直接使用原始 URL,不使用代理
-                          openExternalPlayer('mxplayer', videoUrl, currentChannel?.name || '直播');
+                          openExternalPlayer('mxplayer', toSameOriginYspUrl(videoUrl), currentChannel?.name || '直播');
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
                         title='MX Player'

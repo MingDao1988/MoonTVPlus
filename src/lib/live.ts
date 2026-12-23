@@ -150,10 +150,8 @@ export async function refreshLiveChannels(
   const logoBaseUrl = getLiveLogoBaseUrl(
     (await getConfig()).SiteConfig?.LiveLogoBaseUrl
   );
-  if (logoBaseUrl) {
-    for (const channel of result.channels) {
-      channel.logo = remapLiveLogo(channel.logo, channel.name, logoBaseUrl);
-    }
+  for (const channel of result.channels) {
+    channel.logo = remapLiveLogo(channel.logo, channel.name, logoBaseUrl);
   }
   const epgUrl = liveInfo.epg || result.tvgUrl;
   const tvgIds = result.channels

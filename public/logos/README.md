@@ -10,3 +10,5 @@
   卫视中文名 -> 拼音缩写（如湖南卫视 -> hnws.png）。
 
 缺失的台标会显示占位图且不缓存，补文件后刷新即生效，无需清缓存。
+
+2026-12-24: ysp-live 64 台标已打包为 <ysp文件名>.svg（内嵌 PNG，源 fanmingming/live tv 台标库，按频道名映射，如 jsws=江苏卫视、cctv5p=CCTV5+）。live-logo.ts 自动把 */ysp-live-logos/*.png 重映射到 /logos/*.svg。

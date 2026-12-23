@@ -44,6 +44,13 @@ export function remapLiveLogo(
   channelName: string,
   baseUrl: string
 ): string {
+  // ysp-live 台标域名已失效，64 个台标已打包进 public/logos/<name>.svg，
+  // 无论后台基址填没填都走本地（填了基址则用基址）。
+  if (logo && logo.includes('/ysp-live-logos/')) {
+    const file = logo.split('/').filter(Boolean).pop() || '';
+    const name = file.replace(/\.png$/i, '');
+    if (name) return `${baseUrl || '/logos'}/${name}.svg`;
+  }
   if (!baseUrl) return logo;
   if (logo) {
     try {

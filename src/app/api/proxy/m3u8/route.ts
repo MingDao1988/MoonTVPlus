@@ -119,7 +119,15 @@ function rewriteM3U8Content(content: string, baseUrl: string, req: Request, allo
     // 处理 TS 片段 URL 和其他媒体文件
     if (line && !line.startsWith('#')) {
       const resolvedUrl = resolveUrl(baseUrl, line);
-      const proxyUrl = allowCORS ? resolvedUrl : `${proxyBase}/segment?url=${encodeURIComponent(resolvedUrl)}&moontv-source=${source}`;
+      // ysp 分片改同源 /engine_proxy（Caddy 转 ysp 或 Moon 路由兜底），不再套一层 segment 代理
+      let yspSegmentUrl = '';
+      try {
+        const seg = new URL(resolvedUrl);
+        if (seg.pathname === '/engine_proxy' || seg.pathname === '/proxy.ts') {
+          yspSegmentUrl = `${protocol}://${host}${seg.pathname}${seg.search}`;
+        }
+      } catch { /* 非 URL 行保持原逻辑 */ }
+      const proxyUrl = yspSegmentUrl || (allowCORS ? resolvedUrl : `${proxyBase}/segment?url=${encodeURIComponent(resolvedUrl)}&moontv-source=${source}`);
       rewrittenLines.push(proxyUrl);
       continue;
     }
