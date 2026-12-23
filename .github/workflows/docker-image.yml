@@ -64,7 +64,7 @@ jobs:
         uses: docker/metadata-action@v5
 
         with:
-          images: ghcr.io/mtvpls/moontvplus
+          images: ghcr.io/mingdao1988/moontvplus
           tags: |
             type=raw,value=${{ steps.version.outputs.version }},enable={{is_default_branch}}
             type=raw,value=${{ github.event.inputs.tag || 'latest' }},enable={{is_default_branch}}
@@ -78,9 +78,9 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           tags: |
-            ghcr.io/mtvpls/moontvplus:${{ steps.version.outputs.version }}
-            ghcr.io/mtvpls/moontvplus:${{ github.event.inputs.tag || 'latest' }}
-          outputs: type=image,name=ghcr.io/mtvpls/moontvplus,name-canonical=true,push=true
+            ghcr.io/mingdao1988/moontvplus:${{ steps.version.outputs.version }}
+            ghcr.io/mingdao1988/moontvplus:${{ github.event.inputs.tag || 'latest' }}
+          outputs: type=image,name=ghcr.io/mingdao1988/moontvplus,name-canonical=true,push=true
 
       - name: Export digest
         run: |
@@ -133,9 +133,9 @@ jobs:
         working-directory: /tmp/digests
         run: |
           docker buildx imagetools create \
-            -t ghcr.io/mtvpls/moontvplus:${{ steps.version.outputs.version }} \
-            -t ghcr.io/mtvpls/moontvplus:${{ github.event.inputs.tag || 'latest' }} \
-            $(printf 'ghcr.io/mtvpls/moontvplus@sha256:%s ' *)
+            -t ghcr.io/mingdao1988/moontvplus:${{ steps.version.outputs.version }} \
+            -t ghcr.io/mingdao1988/moontvplus:${{ github.event.inputs.tag || 'latest' }} \
+            $(printf 'ghcr.io/mingdao1988/moontvplus@sha256:%s ' *)
 
   cleanup-untagged:
     runs-on: ubuntu-latest
