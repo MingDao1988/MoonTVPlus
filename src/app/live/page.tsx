@@ -2074,7 +2074,8 @@ function LivePageClient() {
     const hls = new Hls({
       debug: false,
       enableWorker: true,
-      lowLatencyMode: true,
+      // ysp 是普通 TS 直播（非 LL-HLS），低延迟模式易致卡顿/解码恢复循环
+      lowLatencyMode: false,
       maxBufferLength: 30,
       backBufferLength: 30,
       maxBufferSize: 60 * 1000 * 1000,
@@ -2131,13 +2132,13 @@ function LivePageClient() {
           setPlayError(`直播解码异常，正在恢复（${mediaRetry}/${MAX_RETRY}）`);
           hls.recoverMediaError();
         } else {
-          setPlayError('直播解码多次失败，换个频道试试');
+          setPlayError(`直播解码多次失败（${detail || 'mediaError'}），先停一会再试，别连环切台`);
           setIsVideoLoading(false);
           hls.destroy();
           if (video.hls === hls) video.hls = null;
         }
       } else {
-        setPlayError('直播播放失败，换个频道或稍后再试');
+        setPlayError(`直播播放失败（${detail || data.type || 'unknown'}），稍后再试`);
         setIsVideoLoading(false);
         hls.destroy();
         if (video.hls === hls) video.hls = null;
