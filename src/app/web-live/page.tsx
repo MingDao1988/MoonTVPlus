@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 import { useWebLiveSync } from '@/hooks/useWebLiveSync';
+import { openExternalPlayer } from '@/lib/external-player';
 
 import LoadingStyle, {
   LoadingErrorStyle,
@@ -641,7 +642,7 @@ export default function WebLivePage() {
                         onClick={(e) => {
                           e.preventDefault();
                           if (originalVideoUrl) {
-                            window.open(`vlc://${originalVideoUrl}`, '_blank');
+                            openExternalPlayer('vlc', originalVideoUrl, currentSource?.name || '直播');
                           }
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
@@ -683,12 +684,7 @@ export default function WebLivePage() {
                         onClick={(e) => {
                           e.preventDefault();
                           if (originalVideoUrl) {
-                            window.open(
-                              `intent://${originalVideoUrl}#Intent;package=com.mxtech.videoplayer.ad;S.title=${encodeURIComponent(
-                                currentSource?.name || '直播'
-                              )};end`,
-                              '_blank'
-                            );
+                            openExternalPlayer('mxplayer', originalVideoUrl, currentSource?.name || '直播');
                           }
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'

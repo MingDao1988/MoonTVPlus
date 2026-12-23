@@ -31,6 +31,7 @@ import {
   savePlayRecord,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { openExternalPlayer } from '@/lib/external-player';
 import { parseCustomTimeFormat } from '@/lib/time';
 import { TVBOX_LIVE_RELAY_PATH } from '@/lib/tvbox-live.shared';
 import { useLiveSync } from '@/hooks/useLiveSync';
@@ -2872,7 +2873,7 @@ function LivePageClient() {
                         onClick={(e) => {
                           e.preventDefault();
                           // 直接使用原始 URL,不使用代理
-                          window.open(`vlc://${videoUrl}`, '_blank');
+                          openExternalPlayer('vlc', videoUrl, currentChannel?.name || '直播');
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
                         title='VLC'
@@ -2912,12 +2913,7 @@ function LivePageClient() {
                         onClick={(e) => {
                           e.preventDefault();
                           // 直接使用原始 URL,不使用代理
-                          window.open(
-                            `intent://${videoUrl}#Intent;package=com.mxtech.videoplayer.ad;S.title=${encodeURIComponent(
-                              currentChannel?.name || '直播'
-                            )};end`,
-                            '_blank'
-                          );
+                          openExternalPlayer('mxplayer', videoUrl, currentChannel?.name || '直播');
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
                         title='MX Player'
