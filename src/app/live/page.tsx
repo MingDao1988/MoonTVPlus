@@ -2185,15 +2185,27 @@ function LivePageClient() {
   // 播放器初始化
   useEffect(() => {
     const preload = async () => {
-      if (
-        !Artplayer ||
-        !Hls ||
-        !flvjs ||
-        !videoUrl ||
-        !artRef.current ||
-        !currentChannel
-      ) {
+      if (!videoUrl || !artRef.current || !currentChannel) {
         return;
+      }
+      // 播放器库是动态导入的模块变量，加载完成不会触发重渲染；
+      // 这里显式等齐再初始化，避免竞态下静默黑屏（无转圈无报错）
+      if (!Artplayer || !Hls || !flvjs) {
+        try {
+          const [artMod, hlsMod, flvMod] = await Promise.all([
+            Artplayer ? Promise.resolve(null) : import('artplayer'),
+            Hls ? Promise.resolve(null) : import('hls.js'),
+            flvjs ? Promise.resolve(null) : import('flv.js'),
+          ]);
+          if (artMod) Artplayer = artMod.default;
+          if (hlsMod) Hls = hlsMod.default;
+          if (flvMod) flvjs = flvMod.default;
+        } catch (err) {
+          console.error('播放器组件加载失败:', err);
+          setPlayError('播放器组件加载失败（多为升级后旧缓存），按 Ctrl+F5 硬刷新页面再试');
+          setIsVideoLoading(false);
+          return;
+        }
       }
 
       console.log('视频URL:', videoUrl);
@@ -2445,11 +2457,12 @@ function LivePageClient() {
 
       } catch (err) {
         console.error('创建播放器失败:', err);
-        // 不设置错误，只记录日志
+        setPlayError('播放器初始化失败，按 Ctrl+F5 硬刷新页面再试；仍失败把控制台红色报错发给维护者');
+        setIsVideoLoading(false);
       }
     }
     preload();
-  }, [Artplayer, Hls, videoUrl, currentChannel, loading]);
+  }, [videoUrl, currentChannel, loading]);
 
   // 清理播放器资源
   useEffect(() => {
