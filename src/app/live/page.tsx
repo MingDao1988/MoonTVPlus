@@ -2079,6 +2079,8 @@ function LivePageClient() {
       maxBufferLength: 30,
       backBufferLength: 30,
       maxBufferSize: 60 * 1000 * 1000,
+      // 多码率源优先选与播放器尺寸匹配的档位，避免自动升到浏览器不支持的编码档
+      capLevelToPlayerSize: true,
       loader: CustomHlsJsLoader,
     });
 
@@ -2127,7 +2129,21 @@ function LivePageClient() {
           if (video.hls === hls) video.hls = null;
         }
       } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-        if (mediaRetry < MAX_RETRY) {
+        if (detail === 'bufferAddCodecError') {
+          // 浏览器 MSE 不支持该编码（如 HEVC/AC3/MP2），recoverMediaError 修不好，
+          // 立即停，避免连环重连打上游；把档位编码写进提示便于定位。
+          const lvl: any =
+            (hls as any).levels?.[(hls as any).currentLevel] || {};
+          const codecs = [lvl.videoCodec, lvl.audioCodec]
+            .filter(Boolean)
+            .join(' + ');
+          setPlayError(
+            `浏览器不支持这个频道的编码${codecs ? `（${codecs}）` : ''}，网页播不了，可用外部播放器打开或换个频道`
+          );
+          setIsVideoLoading(false);
+          hls.destroy();
+          if (video.hls === hls) video.hls = null;
+        } else if (mediaRetry < MAX_RETRY) {
           mediaRetry += 1;
           setPlayError(`直播解码异常，正在恢复（${mediaRetry}/${MAX_RETRY}）`);
           hls.recoverMediaError();
