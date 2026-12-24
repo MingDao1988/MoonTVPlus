@@ -3284,7 +3284,7 @@ function LivePageClient() {
                         onClick={(e) => {
                           e.preventDefault();
                           // 在新标签页打开视频URL
-                          window.open(videoUrl, '_blank');
+                          window.open(toSameOriginYspUrl(videoUrl), '_blank');
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
                         title='网页播放'
@@ -3314,12 +3314,40 @@ function LivePageClient() {
                         </span>
                       </button>
 
+                      {/* 复制流地址：外部播放器手动打开/定性花屏用 */}
+                      <button
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigator.clipboard?.writeText(toSameOriginYspUrl(videoUrl));
+                        }}
+                        className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
+                        title='复制流地址'
+                      >
+                        <svg
+                          className='w-4 h-4 flex-shrink-0 text-gray-700 dark:text-gray-200'
+                          fill='none'
+                          stroke='currentColor'
+                          viewBox='0 0 24 24'
+                          xmlns='http://www.w3.org/2000/svg'
+                        >
+                          <path
+                            strokeLinecap='round'
+                            strokeLinejoin='round'
+                            strokeWidth={2}
+                            d='M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h6a2 2 0 012 2v8a2 2 0 01-2 2H10a2 2 0 01-2-2V7z'
+                          />
+                        </svg>
+                        <span className='hidden lg:inline max-w-0 group-hover:max-w-[100px] overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out text-gray-700 dark:text-gray-200'>
+                          复制流地址
+                        </span>
+                      </button>
+
                       {/* PotPlayer */}
                       <button
                         onClick={(e) => {
                           e.preventDefault();
                           // 直接使用原始 URL,不使用代理
-                          window.open(`potplayer://${videoUrl}`, '_blank');
+                          window.open(`potplayer://${toSameOriginYspUrl(videoUrl)}`, '_blank');
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
                         title='PotPlayer'
@@ -3359,7 +3387,7 @@ function LivePageClient() {
                         onClick={(e) => {
                           e.preventDefault();
                           // 直接使用原始 URL,不使用代理
-                          window.open(`mpv://${videoUrl}`, '_blank');
+                          window.open(`mpv://${toSameOriginYspUrl(videoUrl)}`, '_blank');
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
                         title='MPV'
@@ -3399,7 +3427,7 @@ function LivePageClient() {
                         onClick={(e) => {
                           e.preventDefault();
                           // 直接使用原始 URL,不使用代理
-                          window.open(`nplayer-${videoUrl}`, '_blank');
+                          window.open(`nplayer-${toSameOriginYspUrl(videoUrl)}`, '_blank');
                         }}
                         className='group relative flex items-center justify-center gap-1 w-8 h-8 lg:w-auto lg:h-auto lg:px-2 lg:py-1.5 bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-xs font-medium rounded-md transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer overflow-hidden border border-gray-300 dark:border-gray-600 flex-shrink-0'
                         title='nPlayer'
