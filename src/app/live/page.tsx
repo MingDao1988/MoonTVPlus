@@ -178,6 +178,8 @@ function LivePageClient() {
 
   // 播放器相关
   const [videoUrl, setVideoUrl] = useState('');
+  // 同频道重点击时 videoUrl/currentChannel 不变，靠 nonce 强制重建播放器
+  const [playNonce, setPlayNonce] = useState(0);
   const [isVideoLoading, setIsVideoLoading] = useState(false);
   const [unsupportedType, setUnsupportedType] = useState<string | null>(null);
   // 播放期错误提示（横幅，不整页报错）
@@ -752,6 +754,7 @@ function LivePageClient() {
 
     setCurrentChannel(channel);
     setVideoUrl(channel.url);
+    setPlayNonce((n) => n + 1);
 
     // 更新URL参数
     if (currentSource) {
@@ -2013,7 +2016,47 @@ function LivePageClient() {
     }
   }, [selectedGroup, groupedChannels]);
 
+  // 全局只装一次：归一化 addSourceBuffer 的 avc1 codec 串
+  const installAvcCodecNormalizer = () => {
+    const w = window as any;
+    if (w.__avcCodecNormalizerInstalled) return;
+    w.__avcCodecNormalizerInstalled = true;
+    const normalize = (type: string): string => {
+      const m = type.match(/avc1\.([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})/);
+      if (!m) return type;
+      const MS: any = (window as any).MediaSource;
+      if (!MS?.isTypeSupported || MS.isTypeSupported(type)) return type;
+      const [, profile, , level] = m;
+      const candidates = [
+        `avc1.${profile}00${level}`,
+        `avc1.${profile}002a`,
+        `avc1.${profile}0028`,
+        `avc1.4d00${level}`,
+        'avc1.4d0028',
+        'avc1.42e01e',
+      ];
+      for (const c of candidates) {
+        const t = type.replace(m[0], c);
+        if (MS.isTypeSupported(t)) {
+          pushDebug(`CODEC_NORMALIZE ${m[0]} -> ${c}`);
+          return t;
+        }
+      }
+      pushDebug(`CODEC_NORMALIZE failed for ${m[0]}, keep original`);
+      return type;
+    };
+    for (const name of ['MediaSource', 'ManagedMediaSource']) {
+      const Ctor: any = (window as any)[name];
+      if (!Ctor?.prototype?.addSourceBuffer) continue;
+      const orig = Ctor.prototype.addSourceBuffer;
+      Ctor.prototype.addSourceBuffer = function (type: string) {
+        return orig.call(this, normalize(type));
+      };
+    }
+  };
+
   function m3u8Loader(video: HTMLVideoElement, url: string) {
+    installAvcCodecNormalizer();
     try {
       pushDebug(`loader start path=${new URL(url, window.location.href).pathname}`);
     } catch { pushDebug('loader start'); }
@@ -2171,9 +2214,9 @@ function LivePageClient() {
           } else {
             const lvl: any =
               (hls as any).levels?.[(hls as any).currentLevel] || {};
-            const codecs = [lvl.videoCodec, lvl.audioCodec]
-              .filter(Boolean)
-              .join(' + ');
+            const codecs =
+              (video as any)._bufferCodecs ||
+              [lvl.videoCodec, lvl.audioCodec].filter(Boolean).join(' + ');
             setPlayError(
               `浏览器不支持这个频道的编码${codecs ? `（${codecs}）` : ''}，网页播不了，可用外部播放器打开或换个频道`
             );
@@ -2219,6 +2262,7 @@ function LivePageClient() {
     });
     hls.on(Hls.Events.BUFFER_CODECS, (_e: any, data: any) => {
       const tr = Object.entries(data.tracks || {}).map(([k, v]: any) => `${k}:${v.codec}/${v.container}`).join(' ');
+      (video as any)._bufferCodecs = tr;
       pushDebug(`BUFFER_CODECS ${tr}`);
     });
     hls.on(Hls.Events.BUFFER_APPENDED, (_e: any, data: any) => {
@@ -2562,7 +2606,7 @@ function LivePageClient() {
       // 依赖变化/卸载时作废本代初始化，避免旧 preload 回来抢容器
       playerGenRef.current += 1;
     };
-  }, [videoUrl, currentChannel, loading]);
+  }, [videoUrl, currentChannel, loading, playNonce]);
 
   // 清理播放器资源
   useEffect(() => {
