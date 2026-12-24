@@ -2028,9 +2028,9 @@ function LivePageClient() {
       if (!MS?.isTypeSupported || MS.isTypeSupported(type)) return type;
       const [, profile, , level] = m;
       const candidates = [
+        `avc1.${profile}0028`,
         `avc1.${profile}00${level}`,
         `avc1.${profile}002a`,
-        `avc1.${profile}0028`,
         `avc1.4d00${level}`,
         'avc1.4d0028',
         'avc1.42e01e',
@@ -2051,6 +2051,44 @@ function LivePageClient() {
       const orig = Ctor.prototype.addSourceBuffer;
       Ctor.prototype.addSourceBuffer = function (type: string) {
         return orig.call(this, normalize(type));
+      };
+    }
+    const SB: any = (window as any).SourceBuffer;
+    if (SB?.prototype?.appendBuffer) {
+      const origAppend = SB.prototype.appendBuffer;
+      SB.prototype.appendBuffer = function (data: any) {
+        try {
+          const u8 =
+            data instanceof ArrayBuffer
+              ? new Uint8Array(data)
+              : ArrayBuffer.isView(data)
+                ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                : null;
+          if (u8 && u8.length > 32) {
+            for (let i = 0; i + 20 < u8.length; i++) {
+              // 'avcC' 盒：size(4) type(4) ver(1) profile(1) compat(1) level(1)
+              if (
+                u8[i] === 0x61 && u8[i + 1] === 0x76 &&
+                u8[i + 2] === 0x63 && u8[i + 3] === 0x43 &&
+                u8[i + 5] === 0x64 && u8[i + 6] !== 0x00
+              ) {
+                const copy = new Uint8Array(u8);
+                pushDebug(
+                  `CODEC_SPS_PATCH avcC compat ${copy[i + 6].toString(16)} -> 0`
+                );
+                copy[i + 6] = 0x00;
+                // SPS 本体在 i+12 起：67 profile compat level
+                if (copy[i + 12] === 0x67 && copy[i + 13] === 0x64) {
+                  copy[i + 14] = 0x00;
+                }
+                return origAppend.call(this, copy);
+              }
+            }
+          }
+        } catch {
+          /* 补丁失败不挡播放 */
+        }
+        return origAppend.call(this, data);
       };
     }
   };
