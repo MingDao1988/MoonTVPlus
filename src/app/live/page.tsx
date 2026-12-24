@@ -130,6 +130,200 @@ const LIVE_PLAYER_STEPS: LoadingStep[] = [
   { label: '播放', icon: <Play /> },
 ];
 
+
+/* ----------------------------------------------------------------------------
+ * H.264 花屏诊断：解析 SPS/PPS 上下文与媒体分片里的 slice header。
+ * 只在诊断日志开启时跑，用来区分「slice 头已乱（数据被扰）」与
+ * 「头正常、仅 CABAC 载荷/解码器出问题」。不改任何媒体数据。
+ * -------------------------------------------------------------------------- */
+type AvcCtx = {
+  log2MaxFrameNum: number;
+  pocType: number;
+  log2MaxPocLsb: number;
+  frameMbsOnly: boolean;
+  separateColour: boolean;
+  bottomFieldPocPresent: boolean;
+  redundantPicCntPresent: boolean;
+};
+let lastAvcCtx: AvcCtx | null = null;
+let avcScanCount = 0;
+
+function avcRbsp(u8: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < u8.length; i++) {
+    if (i + 2 < u8.length && u8[i] === 0 && u8[i + 1] === 0 && u8[i + 2] === 3) {
+      out.push(0, 0);
+      i += 2;
+    } else out.push(u8[i]);
+  }
+  return new Uint8Array(out);
+}
+
+function avcBitReader(u8: Uint8Array) {
+  const b = avcRbsp(u8);
+  let pos = 0;
+  const bit = () => {
+    if (pos >= b.length * 8) throw new Error('eof');
+    const v = (b[pos >> 3] >> (7 - (pos & 7))) & 1;
+    pos++;
+    return v;
+  };
+  const bits = (n: number) => {
+    let v = 0;
+    for (let i = 0; i < n; i++) v = v * 2 + bit();
+    return v;
+  };
+  const ue = () => {
+    let z = 0;
+    while (bit() === 0) {
+      z++;
+      if (z > 31) throw new Error('ue');
+    }
+    return (1 << z) - 1 + (z ? bits(z) : 0);
+  };
+  const se = () => {
+    const v = ue();
+    return v % 2 ? (v + 1) / 2 : -v / 2;
+  };
+  return { bit, bits, ue, se };
+}
+
+function parseAvcCtx(sps: Uint8Array, pps: Uint8Array): AvcCtx | null {
+  try {
+    const r = avcBitReader(sps);
+    r.bits(8);
+    const profile = r.bits(8);
+    r.bits(8);
+    r.bits(8);
+    r.ue();
+    let separateColour = false;
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].includes(profile)) {
+      const chroma = r.ue();
+      if (chroma === 3) separateColour = r.bit() === 1;
+      r.ue();
+      r.ue();
+      r.bit();
+      if (r.bit()) return null; // scaling matrix：不硬解析
+    }
+    const log2MaxFrameNum = r.ue() + 4;
+    const pocType = r.ue();
+    let log2MaxPocLsb = 0;
+    if (pocType === 0) log2MaxPocLsb = r.ue() + 4;
+    else if (pocType === 1) {
+      r.bit();
+      r.se();
+      r.se();
+      const cycle = r.ue();
+      for (let i = 0; i < cycle; i++) r.se();
+    }
+    r.ue(); // max_num_ref_frames
+    r.bit(); // gaps
+    r.ue(); // width
+    r.ue(); // height
+    const frameMbsOnly = r.bit() === 1;
+    const q = avcBitReader(pps);
+    q.bits(8);
+    q.ue();
+    q.ue();
+    q.bit(); // entropy_coding_mode
+    const bottomFieldPocPresent = q.bit() === 1;
+    if (q.ue() !== 0) return null; // slice groups：不硬解析
+    q.ue();
+    q.ue();
+    q.bit();
+    q.bits(2);
+    q.se();
+    q.se();
+    q.se();
+    q.bit();
+    q.bit();
+    const redundantPicCntPresent = q.bit() === 1;
+    return {
+      log2MaxFrameNum,
+      pocType,
+      log2MaxPocLsb,
+      frameMbsOnly,
+      separateColour,
+      bottomFieldPocPresent,
+      redundantPicCntPresent,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseSliceHeader(nal: Uint8Array, ctx: AvcCtx): string {
+  try {
+    const r = avcBitReader(nal);
+    const header = r.bits(8);
+    const type = header & 0x1f;
+    const firstMb = r.ue();
+    const sliceType = r.ue();
+    const ppsId = r.ue();
+    if (ctx.separateColour) r.bits(2);
+    const frameNum = r.bits(ctx.log2MaxFrameNum);
+    let field = '-';
+    if (!ctx.frameMbsOnly) {
+      const fieldPic = r.bit();
+      field = fieldPic ? (r.bit() ? 'B' : 'T') : 'F';
+    }
+    const idr = type === 5 ? r.ue() : -1;
+    let poc = -1;
+    if (ctx.pocType === 0) {
+      poc = r.bits(ctx.log2MaxPocLsb);
+      if (ctx.bottomFieldPocPresent && field !== 'T' && field !== 'B') r.se();
+    }
+    const redundant = ctx.redundantPicCntPresent ? r.ue() : -1;
+    return `t${type}/st${sliceType}/mb${firstMb}/pps${ppsId}/fn${frameNum}/poc${poc}${idr >= 0 ? `/idr${idr}` : ''}${field !== '-' ? `/${field}` : ''}${redundant > 0 ? `/red${redundant}` : ''}`;
+  } catch {
+    return 'parse-fail';
+  }
+}
+
+function scanAvcSegment(u8: Uint8Array): string | null {
+  // 顶层 MP4 box 里找 mdat；视频 sample 是 4 字节长度前缀的 NAL 串，
+  // 音频 append 的 mdat 不是这个结构，首个长度校验就会失败并放弃。
+  let off = 0;
+  while (off + 8 <= u8.length) {
+    let size = ((u8[off] << 24) | (u8[off + 1] << 16) | (u8[off + 2] << 8) | u8[off + 3]) >>> 0;
+    const type = String.fromCharCode(u8[off + 4], u8[off + 5], u8[off + 6], u8[off + 7]);
+    let header = 8;
+    if (size === 1 && off + 16 <= u8.length) {
+      // largesize 高 32 位非零的分片不存在于直播场景，直接放弃扫描
+      if (u8[off + 8] || u8[off + 9] || u8[off + 10] || u8[off + 11]) return null;
+      size = ((u8[off + 12] << 24) | (u8[off + 13] << 16) | (u8[off + 14] << 8) | u8[off + 15]) >>> 0;
+      header = 16;
+    } else if (size === 0) size = u8.length - off;
+    if (size < header || off + size > u8.length) return null;
+    if (type === 'mdat') {
+      const start = off + header;
+      const end = off + size;
+      const counts: Record<number, number> = {};
+      const slices: string[] = [];
+      let p = start;
+      let total = 0;
+      while (p + 5 <= end) {
+        const len = ((u8[p] << 24) | (u8[p + 1] << 16) | (u8[p + 2] << 8) | u8[p + 3]) >>> 0;
+        if (len < 1 || p + 4 + len > end) break;
+        const nalHeader = u8[p + 4];
+        const nalType = nalHeader & 0x1f;
+        if (nalHeader & 0x80 || ![1, 5, 6, 7, 8, 9, 10, 11, 12].includes(nalType)) break;
+        counts[nalType] = (counts[nalType] || 0) + 1;
+        total++;
+        if ((nalType === 1 || nalType === 5) && slices.length < 10 && lastAvcCtx) {
+          slices.push(parseSliceHeader(u8.slice(p + 4, p + 4 + Math.min(len, 64)), lastAvcCtx));
+        }
+        p += 4 + len;
+      }
+      if (!total || p !== end) return null;
+      const typeStr = Object.entries(counts).map(([k, v]) => `${k}:${v}`).join(',');
+      return `NAL_SCAN nals=${total} types=${typeStr} slices=[${slices.join(' ')}]`;
+    }
+    off += size;
+  }
+  return null;
+}
+
 function LivePageClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -2030,8 +2224,10 @@ function LivePageClient() {
       if (!MS?.isTypeSupported || MS.isTypeSupported(type)) return type;
       const [, profile, , level] = m;
       const candidates = [
-        `avc1.${profile}0028`,
+        // 先试与实际 SPS 同 profile/level、仅清约束字节的串（如 640129->640029），
+        // 避免声明 level 与 avcC 不一致让解码器按错误档位初始化
         `avc1.${profile}00${level}`,
+        `avc1.${profile}0028`,
         `avc1.${profile}002a`,
         `avc1.4d00${level}`,
         'avc1.4d0028',
@@ -2084,6 +2280,12 @@ function LivePageClient() {
                     .map((b) => b.toString(16).padStart(2, '0')).join(' ');
                   pushDebug(`SPS_DUMP len=${spsLen} ${sps}`);
                   pushDebug(`PPS_DUMP len=${ppsLen} ${pps}`);
+                  lastAvcCtx = parseAvcCtx(
+                    u8.slice(i + 12, i + 12 + spsLen),
+                    u8.slice(ppsOff + 3, ppsOff + 3 + ppsLen)
+                  );
+                  avcScanCount = 0;
+                  pushDebug(`AVC_CTX ${lastAvcCtx ? JSON.stringify(lastAvcCtx) : 'parse-fail'}`);
                 } catch {}
                 if (u8[i + 5] !== 0x64 || u8[i + 6] === 0x00) break;
                 const copy = new Uint8Array(u8);
@@ -2096,6 +2298,16 @@ function LivePageClient() {
                   copy[i + 14] = 0x00;
                 }
                 return origAppend.call(this, copy);
+              }
+            }
+          }
+          // 花屏诊断：扫媒体分片的 NAL/slice header（前 4 个、之后每 20 个）
+          if (debugOnRef.current && u8 && u8.length > 1024) {
+            const scan = scanAvcSegment(u8);
+            if (scan) {
+              avcScanCount++;
+              if (avcScanCount <= 4 || avcScanCount % 20 === 0) {
+                pushDebug(`${scan} seg=${avcScanCount} bytes=${u8.length}`);
               }
             }
           }
@@ -2301,6 +2513,7 @@ function LivePageClient() {
       pushDebug(`MANIFEST_PARSED levels=${data.levels?.length} ${lv}`);
     });
     hls.on(Hls.Events.MEDIA_ATTACHED, () => pushDebug('MEDIA_ATTACHED'));
+    hls.on(Hls.Events.LEVEL_SWITCHED, (_e: any, data: any) => pushDebug(`LEVEL_SWITCHED level=${data.level}`));
     hls.on(Hls.Events.LEVEL_LOADED, (_e: any, data: any) => {
       const d = data.details || {};
       pushDebug(`LEVEL_LOADED live=${d.live} targetDur=${d.targetduration} frags=${d.fragments?.length} startSN=${d.startSN} endSN=${d.endSN} totalDur=${d.totalduration?.toFixed?.(1)}`);
