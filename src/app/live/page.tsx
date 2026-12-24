@@ -373,6 +373,9 @@ function LivePageClient() {
   // 播放器引用
   const artPlayerRef = useRef<any>(null);
   const artRef = useRef<HTMLDivElement | null>(null);
+  // 播放器初始化代次：切台/依赖变化时作废仍在 await 的旧初始化，
+  // 防止两个 Artplayer/hls 实例并发 attach 同一容器（bufferAddCodecError 主因之一）
+  const playerGenRef = useRef(0);
   const syncAnime4KCanvasFlip = (flip?: string) => {
     const canvas = anime4kRef.current?.canvas as HTMLCanvasElement | undefined;
     if (!canvas) return;
@@ -1164,14 +1167,8 @@ function LivePageClient() {
 
     if (artPlayerRef.current) {
       try {
-        // 先暂停播放
-        if (artPlayerRef.current.video) {
-          artPlayerRef.current.video.pause();
-          artPlayerRef.current.video.src = '';
-          artPlayerRef.current.video.load();
-        }
-
-        // 销毁 HLS 实例
+        // 先销毁 HLS 实例再动 video.src：MSE 还 attach 时清 src 会让
+        // SourceBuffer 进入异常状态，切台后新实例 addCodec 被拒
         if (artPlayerRef.current.video && artPlayerRef.current.video.hls) {
           artPlayerRef.current.video.hls.destroy();
           artPlayerRef.current.video.hls = null;
@@ -1193,6 +1190,13 @@ function LivePageClient() {
             // 强制清空引用
             artPlayerRef.current.video.flv = null;
           }
+        }
+
+        // HLS/FLV 已销毁，此时再清 video 源
+        if (artPlayerRef.current.video) {
+          artPlayerRef.current.video.pause();
+          artPlayerRef.current.video.removeAttribute('src');
+          artPlayerRef.current.video.load();
         }
 
         // 移除所有事件监听器
@@ -2091,6 +2095,7 @@ function LivePageClient() {
     // HLS 错误分类提示 + 重试上限退避（避免无限 startLoad 打爆上游频控）
     let networkRetry = 0;
     let mediaRetry = 0;
+    let codecRetry = 0;
     const MAX_RETRY = 3;
     hls.on(Hls.Events.ERROR, function (event: any, data: any) {
       console.error('HLS Error:', event, data);
@@ -2130,19 +2135,26 @@ function LivePageClient() {
         }
       } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
         if (detail === 'bufferAddCodecError') {
-          // 浏览器 MSE 不支持该编码（如 HEVC/AC3/MP2），recoverMediaError 修不好，
-          // 立即停，避免连环重连打上游；把档位编码写进提示便于定位。
-          const lvl: any =
-            (hls as any).levels?.[(hls as any).currentLevel] || {};
-          const codecs = [lvl.videoCodec, lvl.audioCodec]
-            .filter(Boolean)
-            .join(' + ');
-          setPlayError(
-            `浏览器不支持这个频道的编码${codecs ? `（${codecs}）` : ''}，网页播不了，可用外部播放器打开或换个频道`
-          );
-          setIsVideoLoading(false);
-          hls.destroy();
-          if (video.hls === hls) video.hls = null;
+          // 两种成因：真不支持的编码（HEVC/AC3/MP2），或切台后 MSE 里残留
+          // 旧 SourceBuffer 与新编码冲突。后者 recoverMediaError 重新 attach
+          // 能救；只给一次机会，第二次还报就判定真不支持，停手防连环重连。
+          if (codecRetry < 1) {
+            codecRetry += 1;
+            setPlayError('直播解码初始化冲突，正在重建播放器缓冲…');
+            hls.recoverMediaError();
+          } else {
+            const lvl: any =
+              (hls as any).levels?.[(hls as any).currentLevel] || {};
+            const codecs = [lvl.videoCodec, lvl.audioCodec]
+              .filter(Boolean)
+              .join(' + ');
+            setPlayError(
+              `浏览器不支持这个频道的编码${codecs ? `（${codecs}）` : ''}，网页播不了，可用外部播放器打开或换个频道`
+            );
+            setIsVideoLoading(false);
+            hls.destroy();
+            if (video.hls === hls) video.hls = null;
+          }
         } else if (mediaRetry < MAX_RETRY) {
           mediaRetry += 1;
           setPlayError(`直播解码异常，正在恢复（${mediaRetry}/${MAX_RETRY}）`);
@@ -2201,6 +2213,8 @@ function LivePageClient() {
 
   // 播放器初始化
   useEffect(() => {
+    const gen = ++playerGenRef.current;
+    setPlayError(null);
     const preload = async () => {
       if (!videoUrl || !artRef.current || !currentChannel) {
         return;
@@ -2224,6 +2238,8 @@ function LivePageClient() {
           return;
         }
       }
+
+      if (gen !== playerGenRef.current) return; // 已切台，旧初始化作废
 
       console.log('视频URL:', videoUrl);
 
@@ -2303,6 +2319,8 @@ function LivePageClient() {
           targetUrl = `/api/proxy/m3u8?url=${encodeURIComponent(videoUrl)}&moontv-source=${currentSourceRef.current?.key || ''}`;
         }
       }
+
+      if (gen !== playerGenRef.current) return; // precheck 期间已切台
 
       try {
         // 创建新的播放器实例
@@ -2455,6 +2473,7 @@ function LivePageClient() {
 
         artPlayerRef.current.on('canplay', () => {
           setIsVideoLoading(false);
+          setPlayError(null);
         });
 
         artPlayerRef.current.on('waiting', () => {
@@ -2465,7 +2484,9 @@ function LivePageClient() {
           console.error('播放器错误:', err);
         });
 
-        if (artPlayerRef.current?.video) {
+        // m3u8/flv 由 customType loader 接管 MSE，不要再往 video 里塞
+        // <source>，浏览器原生加载会与 hls.js 抢同一个 video 元素
+        if (type === 'mp4' && artPlayerRef.current?.video) {
           ensureVideoSource(
             artPlayerRef.current.video as HTMLVideoElement,
             targetUrl
@@ -2479,6 +2500,10 @@ function LivePageClient() {
       }
     }
     preload();
+    return () => {
+      // 依赖变化/卸载时作废本代初始化，避免旧 preload 回来抢容器
+      playerGenRef.current += 1;
+    };
   }, [videoUrl, currentChannel, loading]);
 
   // 清理播放器资源
