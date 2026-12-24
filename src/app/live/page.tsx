@@ -403,6 +403,53 @@ function LivePageClient() {
     setDebugLog((prev) => [...prev.slice(-199), `[${t}s] ${msg}`]);
   };
 
+  // 花屏线遮罩：网关头约17秒给 avc1.640129 异常线，央视随后切正常线，
+  // 卫视无正常线。检测到异常线盖遮罩不看花屏，切正常线自动撤并跳直播边缘；
+  // 25秒未切线判定该频道线路异常。
+  const [flowerLine, setFlowerLine] = useState<'switching' | 'abnormal' | null>(null);
+  const flowerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flowerSinceRef = useRef(0);
+  useEffect(() => {
+    const onSps = (e: Event) => {
+      const codec = (e as CustomEvent<string>).detail || '';
+      if (codec === '640129') {
+        if (!flowerSinceRef.current) {
+          flowerSinceRef.current = Date.now();
+          setFlowerLine('switching');
+          pushDebug('FLOWER_LINE detected avc1.640129, overlay on');
+          if (flowerTimerRef.current) clearTimeout(flowerTimerRef.current);
+          flowerTimerRef.current = setTimeout(() => {
+            setFlowerLine('abnormal');
+            pushDebug('FLOWER_LINE no switch in 25s, abnormal');
+          }, 25000);
+        }
+      } else if (codec && flowerSinceRef.current) {
+        const waited = ((Date.now() - flowerSinceRef.current) / 1000).toFixed(1);
+        flowerSinceRef.current = 0;
+        if (flowerTimerRef.current) clearTimeout(flowerTimerRef.current);
+        setFlowerLine(null);
+        pushDebug(`FLOWER_LINE switched to avc1.${codec} after ${waited}s, overlay off`);
+        // 跳过已缓冲的花屏段，直接到直播边缘
+        try {
+          const v = artRef.current?.querySelector('video') as HTMLVideoElement | null;
+          if (v && v.buffered.length) {
+            const end = v.buffered.end(v.buffered.length - 1);
+            if (end - v.currentTime > 3) v.currentTime = Math.max(0, end - 0.5);
+          }
+        } catch {}
+      }
+    };
+    window.addEventListener('moon-avc-sps', onSps);
+    return () => window.removeEventListener('moon-avc-sps', onSps);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // 切台/重建时重置花屏线状态
+  useEffect(() => {
+    flowerSinceRef.current = 0;
+    if (flowerTimerRef.current) clearTimeout(flowerTimerRef.current);
+    setFlowerLine(null);
+  }, [videoUrl, playNonce]);
+
   // 切换直播源状态
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
   // 切台防抖：快速连点只执行最后一次，旧请求作废
@@ -2278,6 +2325,11 @@ function LivePageClient() {
                   const ppsLen = (u8[ppsOff + 1] << 8) | u8[ppsOff + 2];
                   const pps = Array.from(u8.slice(ppsOff + 3, ppsOff + 3 + Math.min(ppsLen, 24)))
                     .map((b) => b.toString(16).padStart(2, '0')).join(' ');
+                  try {
+                    const codecHex = [u8[i + 13], u8[i + 14], u8[i + 15]]
+                      .map((b) => b.toString(16).padStart(2, '0')).join('');
+                    window.dispatchEvent(new CustomEvent('moon-avc-sps', { detail: codecHex }));
+                  } catch {}
                   pushDebug(`SPS_DUMP len=${spsLen} ${sps}`);
                   pushDebug(`PPS_DUMP len=${ppsLen} ${pps}`);
                   lastAvcCtx = parseAvcCtx(
@@ -3235,7 +3287,22 @@ function LivePageClient() {
                     </div>
                   </div>
                 )}
+              {flowerLine && !isVideoLoading && (
+                <div className='pointer-events-none absolute inset-0 z-[550] flex items-center justify-center rounded-xl bg-black/90 backdrop-blur-sm '>
+                  <div className='px-6 text-center'>
+                    <p className='text-xl font-semibold text-white'>
+                      {flowerLine === 'switching' ? '线路切换中…' : '该频道当前线路异常'}
+                    </p>
+                    <p className='mt-2 text-sm text-gray-300'>
+                      {flowerLine === 'switching'
+                        ? '网关正在切换到正常线路，央视约17秒自动恢复'
+                        : '该频道暂无正常线路，换个频道或稍后再试'}
+                    </p>
+                  </div>
+                </div>
+              )}
               </div>
+
 
               {playError && (
                 <div className='mt-3 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300'>
