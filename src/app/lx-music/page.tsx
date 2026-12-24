@@ -9,7 +9,7 @@ export default function LxMusicPage() {
   return (
     <div style={{ position: 'relative' }}>
       <Link href='/' style={{
-        position: 'fixed', left: 12, bottom: 80, zIndex: 9999,
+        position: 'fixed', left: 12, bottom: 256, zIndex: 9999,
         background: '#16a34a', color: '#fff', padding: '8px 14px',
         borderRadius: 999, fontSize: 14, boxShadow: '0 4px 14px rgba(0,0,0,.25)',
       }}>← MoonTV首页</Link>
