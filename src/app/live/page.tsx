@@ -192,7 +192,9 @@ function LivePageClient() {
     const on = searchParams.get('debug') === '1' || localStorage.getItem('moon-live-debug') === '1';
     debugOnRef.current = on;
     setDebugOn(on);
-  }, [searchParams]);
+    // 只在挂载时读一次初始状态；切台改 URL 不得把手动开关顶回去
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const toggleDebug = () => {
     const on = !debugOnRef.current;
     debugOnRef.current = on;
@@ -204,7 +206,7 @@ function LivePageClient() {
   const pushDebug = (msg: string) => {
     if (!debugOnRef.current) return;
     const t = ((Date.now() - debugStartRef.current) / 1000).toFixed(1);
-    setDebugLog((prev) => [...prev.slice(-79), `[${t}s] ${msg}`]);
+    setDebugLog((prev) => [...prev.slice(-199), `[${t}s] ${msg}`]);
   };
 
   // 切换直播源状态
@@ -3018,9 +3020,11 @@ function LivePageClient() {
 
               <div className='mt-2 flex justify-end'>
                 <button
-                  className='rounded-md border border-gray-300 bg-white/60 px-2 py-1 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300'
+                  className={debugOn
+                    ? 'rounded-md border border-green-500 bg-green-600 px-2 py-1 text-xs font-semibold text-white'
+                    : 'rounded-md border border-gray-300 bg-white/60 px-2 py-1 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300'}
                   onClick={toggleDebug}
-                >诊断日志{debugOn ? '：开' : '：关'}</button>
+                >诊断日志{debugOn ? '：开（点此关闭）' : '：关（点此开启）'}</button>
               </div>
               {debugOn && (
                 <div className='mt-2 rounded-lg border border-gray-300 bg-black px-3 py-2 dark:border-gray-700'>
@@ -3035,6 +3039,10 @@ function LivePageClient() {
                         className='rounded bg-gray-700 px-2 py-0.5 text-xs text-white'
                         onClick={() => navigator.clipboard?.writeText(debugLog.join('\n'))}
                       >复制日志</button>
+                      <button
+                        className='rounded bg-red-700 px-2 py-0.5 text-xs text-white'
+                        onClick={toggleDebug}
+                      >关闭</button>
                     </span>
                   </div>
                   <pre className='max-h-64 overflow-y-auto whitespace-pre-wrap break-all text-[11px] leading-4 text-green-300'>{debugLog.join('\n') || '等待事件…（先开日志，再切频道）'}</pre>
