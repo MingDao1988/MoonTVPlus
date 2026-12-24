@@ -182,6 +182,15 @@ function LivePageClient() {
   const [unsupportedType, setUnsupportedType] = useState<string | null>(null);
   // 播放期错误提示（横幅，不整页报错）
   const [playError, setPlayError] = useState<string | null>(null);
+  // 直播诊断：URL 加 ?debug=1 显示 hls.js 事件日志（不含签名参数），截图即可定位
+  const debugEnabled = searchParams.get('debug') === '1';
+  const [debugLog, setDebugLog] = useState<string[]>([]);
+  const debugStartRef = useRef(Date.now());
+  const pushDebug = (msg: string) => {
+    if (!debugEnabled) return;
+    const t = ((Date.now() - debugStartRef.current) / 1000).toFixed(1);
+    setDebugLog((prev) => [...prev.slice(-79), `[${t}s] ${msg}`]);
+  };
 
   // 切换直播源状态
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
@@ -1992,6 +2001,9 @@ function LivePageClient() {
   }, [selectedGroup, groupedChannels]);
 
   function m3u8Loader(video: HTMLVideoElement, url: string) {
+    try {
+      pushDebug(`loader start path=${new URL(url, window.location.href).pathname}`);
+    } catch { pushDebug('loader start'); }
     if (!Hls) {
       console.error('HLS.js 未加载');
       return;
@@ -2099,6 +2111,7 @@ function LivePageClient() {
     const MAX_RETRY = 3;
     hls.on(Hls.Events.ERROR, function (event: any, data: any) {
       console.error('HLS Error:', event, data);
+      pushDebug(`ERROR fatal=${data.fatal} type=${data.type} detail=${data.details} http=${data.response?.code ?? '-'} msg=${data.error?.message || data.reason || ''}`);
       if (!data.fatal) return;
 
       const status = data.response?.code;
@@ -2172,11 +2185,43 @@ function LivePageClient() {
         if (video.hls === hls) video.hls = null;
       }
     });
-    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+    hls.on(Hls.Events.MANIFEST_PARSED, (_e: any, data: any) => {
       networkRetry = 0;
       mediaRetry = 0;
       setPlayError(null);
+      const lv = (data.levels || []).map((l: any) => `${l.width}x${l.height}@${Math.round((l.bitrate||0)/1000)}k v=${l.videoCodec||'?'} a=${l.audioCodec||'?'}`).join(' | ');
+      pushDebug(`MANIFEST_PARSED levels=${data.levels?.length} ${lv}`);
     });
+    hls.on(Hls.Events.MEDIA_ATTACHED, () => pushDebug('MEDIA_ATTACHED'));
+    hls.on(Hls.Events.LEVEL_LOADED, (_e: any, data: any) => {
+      const d = data.details || {};
+      pushDebug(`LEVEL_LOADED live=${d.live} targetDur=${d.targetduration} frags=${d.fragments?.length} startSN=${d.startSN} endSN=${d.endSN} totalDur=${d.totalduration?.toFixed?.(1)}`);
+    });
+    hls.on(Hls.Events.FRAG_LOADING, (_e: any, data: any) => {
+      pushDebug(`FRAG_LOADING sn=${data.frag?.sn} dur=${data.frag?.duration?.toFixed?.(2)}`);
+    });
+    hls.on(Hls.Events.FRAG_LOADED, (_e: any, data: any) => {
+      const st = data.frag?.stats || {};
+      pushDebug(`FRAG_LOADED sn=${data.frag?.sn} bytes=${st.loaded ?? '-'} loadMs=${st.loading?.end && st.loading?.start ? Math.round(st.loading.end - st.loading.start) : '-'}`);
+    });
+    hls.on(Hls.Events.BUFFER_CODECS, (_e: any, data: any) => {
+      const tr = Object.entries(data.tracks || {}).map(([k, v]: any) => `${k}:${v.codec}/${v.container}`).join(' ');
+      pushDebug(`BUFFER_CODECS ${tr}`);
+    });
+    hls.on(Hls.Events.BUFFER_APPENDED, (_e: any, data: any) => {
+      pushDebug(`BUFFER_APPENDED type=${data.type} start=${data.start?.toFixed?.(2)} end=${data.end?.toFixed?.(2)}`);
+    });
+    // video 元素状态（同一元素复用，先摘旧监听防重复）
+    const vAny = video as any;
+    if (vAny._debugHandler) {
+      ['loadedmetadata','canplay','playing','waiting','stalled','error','emptied'].forEach((ev) => video.removeEventListener(ev, vAny._debugHandler));
+    }
+    vAny._debugHandler = (ev: Event) => {
+      let buf = '-';
+      try { if (video.buffered.length) buf = `${video.buffered.start(0).toFixed(1)}-${video.buffered.end(video.buffered.length-1).toFixed(1)}`; } catch {}
+      pushDebug(`VIDEO ${ev.type} ready=${video.readyState} net=${video.networkState} ${video.videoWidth}x${video.videoHeight} t=${video.currentTime.toFixed(1)} buf=${buf} err=${video.error?.code ?? '-'}`);
+    };
+    ['loadedmetadata','canplay','playing','waiting','stalled','error','emptied'].forEach((ev) => video.addEventListener(ev, vAny._debugHandler));
   }
 
   function flvLoader(video: HTMLVideoElement, url: string) {
@@ -2873,6 +2918,19 @@ function LivePageClient() {
               {playError && (
                 <div className='mt-3 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300'>
                   {playError}
+                </div>
+              )}
+
+              {debugEnabled && (
+                <div className='mt-3 rounded-lg border border-gray-300 bg-black px-3 py-2 dark:border-gray-700'>
+                  <div className='mb-1 flex items-center justify-between'>
+                    <span className='text-xs font-semibold text-green-400'>HLS 诊断日志</span>
+                    <button
+                      className='rounded bg-gray-700 px-2 py-0.5 text-xs text-white'
+                      onClick={() => navigator.clipboard?.writeText(debugLog.join('\n'))}
+                    >复制日志</button>
+                  </div>
+                  <pre className='max-h-64 overflow-y-auto whitespace-pre-wrap break-all text-[11px] leading-4 text-green-300'>{debugLog.join('\n') || '等待事件…'}</pre>
                 </div>
               )}
 
