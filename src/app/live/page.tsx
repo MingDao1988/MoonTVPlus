@@ -182,12 +182,25 @@ function LivePageClient() {
   const [unsupportedType, setUnsupportedType] = useState<string | null>(null);
   // 播放期错误提示（横幅，不整页报错）
   const [playError, setPlayError] = useState<string | null>(null);
-  // 直播诊断：URL 加 ?debug=1 显示 hls.js 事件日志（不含签名参数），截图即可定位
-  const debugEnabled = searchParams.get('debug') === '1';
+  // 直播诊断：播放器下方「诊断日志」按钮开关，状态存 localStorage，
+  // 切台改 URL 不丢失；日志不含签名参数，截图/复制即可定位
+  const [debugOn, setDebugOn] = useState(false);
+  const debugOnRef = useRef(false);
+  useEffect(() => {
+    const on = searchParams.get('debug') === '1' || localStorage.getItem('moon-live-debug') === '1';
+    debugOnRef.current = on;
+    setDebugOn(on);
+  }, [searchParams]);
+  const toggleDebug = () => {
+    const on = !debugOnRef.current;
+    debugOnRef.current = on;
+    setDebugOn(on);
+    try { localStorage.setItem('moon-live-debug', on ? '1' : '0'); } catch {}
+  };
   const [debugLog, setDebugLog] = useState<string[]>([]);
   const debugStartRef = useRef(Date.now());
   const pushDebug = (msg: string) => {
-    if (!debugEnabled) return;
+    if (!debugOnRef.current) return;
     const t = ((Date.now() - debugStartRef.current) / 1000).toFixed(1);
     setDebugLog((prev) => [...prev.slice(-79), `[${t}s] ${msg}`]);
   };
@@ -2921,16 +2934,28 @@ function LivePageClient() {
                 </div>
               )}
 
-              {debugEnabled && (
-                <div className='mt-3 rounded-lg border border-gray-300 bg-black px-3 py-2 dark:border-gray-700'>
+              <div className='mt-2 flex justify-end'>
+                <button
+                  className='rounded-md border border-gray-300 bg-white/60 px-2 py-1 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300'
+                  onClick={toggleDebug}
+                >诊断日志{debugOn ? '：开' : '：关'}</button>
+              </div>
+              {debugOn && (
+                <div className='mt-2 rounded-lg border border-gray-300 bg-black px-3 py-2 dark:border-gray-700'>
                   <div className='mb-1 flex items-center justify-between'>
-                    <span className='text-xs font-semibold text-green-400'>HLS 诊断日志</span>
-                    <button
-                      className='rounded bg-gray-700 px-2 py-0.5 text-xs text-white'
-                      onClick={() => navigator.clipboard?.writeText(debugLog.join('\n'))}
-                    >复制日志</button>
+                    <span className='text-xs font-semibold text-green-400'>HLS 诊断日志（切台前先开，日志从开后开始记）</span>
+                    <span className='flex gap-1'>
+                      <button
+                        className='rounded bg-gray-700 px-2 py-0.5 text-xs text-white'
+                        onClick={() => setDebugLog([])}
+                      >清空</button>
+                      <button
+                        className='rounded bg-gray-700 px-2 py-0.5 text-xs text-white'
+                        onClick={() => navigator.clipboard?.writeText(debugLog.join('\n'))}
+                      >复制日志</button>
+                    </span>
                   </div>
-                  <pre className='max-h-64 overflow-y-auto whitespace-pre-wrap break-all text-[11px] leading-4 text-green-300'>{debugLog.join('\n') || '等待事件…'}</pre>
+                  <pre className='max-h-64 overflow-y-auto whitespace-pre-wrap break-all text-[11px] leading-4 text-green-300'>{debugLog.join('\n') || '等待事件…（先开日志，再切频道）'}</pre>
                 </div>
               )}
 
