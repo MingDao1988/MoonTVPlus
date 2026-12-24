@@ -2071,9 +2071,21 @@ function LivePageClient() {
               // 'avcC' 盒：size(4) type(4) ver(1) profile(1) compat(1) level(1)
               if (
                 u8[i] === 0x61 && u8[i + 1] === 0x76 &&
-                u8[i + 2] === 0x63 && u8[i + 3] === 0x43 &&
-                u8[i + 5] === 0x64 && u8[i + 6] !== 0x00
+                u8[i + 2] === 0x63 && u8[i + 3] === 0x43
               ) {
+                // 诊断：转储 SPS/PPS 原始字节，逐字段解析花屏根因
+                try {
+                  const spsLen = (u8[i + 10] << 8) | u8[i + 11];
+                  const sps = Array.from(u8.slice(i + 12, i + 12 + Math.min(spsLen, 48)))
+                    .map((b) => b.toString(16).padStart(2, '0')).join(' ');
+                  const ppsOff = i + 12 + spsLen;
+                  const ppsLen = (u8[ppsOff + 1] << 8) | u8[ppsOff + 2];
+                  const pps = Array.from(u8.slice(ppsOff + 3, ppsOff + 3 + Math.min(ppsLen, 24)))
+                    .map((b) => b.toString(16).padStart(2, '0')).join(' ');
+                  pushDebug(`SPS_DUMP len=${spsLen} ${sps}`);
+                  pushDebug(`PPS_DUMP len=${ppsLen} ${pps}`);
+                } catch {}
+                if (u8[i + 5] !== 0x64 || u8[i + 6] === 0x00) break;
                 const copy = new Uint8Array(u8);
                 pushDebug(
                   `CODEC_SPS_PATCH avcC compat ${copy[i + 6].toString(16)} -> 0`
